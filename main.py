@@ -192,6 +192,24 @@ def _snap_camera_with_lead(x: float, y: float, dir_x: int, dir_y: int) -> None:
 
 
 # ----------------------
+# Draw helpers (camera-aware)
+# ----------------------
+def _draw_actor_with_camera(actor: Actor) -> None:
+    sx = actor.x - cam_x
+    sy = actor.y - cam_y
+    old = actor.pos
+    actor.pos = (sx, sy)
+    actor.draw()
+    actor.pos = old
+
+
+def _draw_rect_placeholder(center_x: float, center_y: float, width: int, height: int, color: tuple[int, int, int]) -> None:
+    r = Rect((0, 0), (width, height))
+    r.center = (center_x - cam_x, center_y - cam_y)
+    screen.draw.filled_rect(r, color)
+
+
+# ----------------------
 # Actors with sprite animations
 # ----------------------
 class SpriteAnimator:
@@ -264,8 +282,6 @@ class SpriteAnimator:
 
 class Hero:
     def __init__(self, grid_x: int, grid_y: int):
-        # Use placeholder image name; if missing, PZ will error, so use a generic one that may exist
-        # Better: create an Actor from a non-existent image and catch; fallback to a colored rect via custom draw
         self.actor = Actor("hero_idle_0") if _image_exists("hero_idle_0") else Actor("__default__")
         x, y = grid_to_px(grid_x, grid_y)
         self.actor.pos = (x, y)
@@ -327,18 +343,10 @@ class Hero:
                     self.try_move(0, 1 if dy > 0 else -1)
 
     def draw(self) -> None:
-        sx = self.actor.x - cam_x
-        sy = self.actor.y - cam_y
         if self.actor.image == "__default__":
-            r = Rect((0, 0), (CELL_W - 8, CELL_H - 8))
-            r.center = (sx, sy)
-            screen.draw.filled_rect(r, self.custom_draw_color)
+            _draw_rect_placeholder(self.actor.x, self.actor.y, CELL_W - 8, CELL_H - 8, self.custom_draw_color)
         else:
-            # временно меняем позицию для отрисовки с учётом камеры
-            old = self.actor.pos
-            self.actor.pos = (sx, sy)
-            self.actor.draw()
-            self.actor.pos = old
+            _draw_actor_with_camera(self.actor)
 
 
 class Enemy:
@@ -389,17 +397,10 @@ class Enemy:
         self.animator.set_moving(False)
 
     def draw(self) -> None:
-        sx = self.actor.x - cam_x
-        sy = self.actor.y - cam_y
         if self.actor.image == "__default__":
-            r = Rect((0, 0), (CELL_W - 10, CELL_H - 10))
-            r.center = (sx, sy)
-            screen.draw.filled_rect(r, self.custom_draw_color)
+            _draw_rect_placeholder(self.actor.x, self.actor.y, CELL_W - 10, CELL_H - 10, self.custom_draw_color)
         else:
-            old = self.actor.pos
-            self.actor.pos = (sx, sy)
-            self.actor.draw()
-            self.actor.pos = old
+            _draw_actor_with_camera(self.actor)
 
 
 def _image_exists(name: str) -> bool:
@@ -423,6 +424,21 @@ def _collect_frames(prefix: str) -> list[str]:
             if i > 0:
                 break
     return frames
+
+
+# Проверка пересечения горизонтальных патрулей: один ряд (gy) и пересекающиеся интервалы по X
+def _patrol_overlaps(existing: list, gx: int, gy: int, patrol_dx: int) -> bool:
+    left = gx - patrol_dx
+    right = gx + patrol_dx
+    for e in existing:
+        if e.grid_y != gy:
+            continue
+        el = e.left_bound
+        er = e.right_bound
+        # интервалное пересечение (включительно)
+        if not (right <= el or left >= er):
+            return True
+    return False
 
 
 # ----------------------
@@ -453,17 +469,10 @@ class Coin:
             self.actor.image = self.frames[self.frame_index]
 
     def draw(self) -> None:
-        sx = self.actor.x - cam_x
-        sy = self.actor.y - cam_y
         if self.actor.image == "__default__":
-            r = Rect((0, 0), (32, 32))
-            r.center = (sx, sy)
-            screen.draw.filled_rect(r, (240, 210, 40))
+            _draw_rect_placeholder(self.actor.x, self.actor.y, 32, 32, (240, 210, 40))
         else:
-            old = self.actor.pos
-            self.actor.pos = (sx, sy)
-            self.actor.draw()
-            self.actor.pos = old
+            _draw_actor_with_camera(self.actor)
 
 
 # ----------------------
@@ -502,10 +511,10 @@ def start_game():
     game_state = STATE_PLAYING
     hero = Hero(WORLD_W // 2, WORLD_H // 2)
     enemies = []
-    # Рассеиваем врагов по миру
+    # Рассеиваем врагов по миру реже и без пересекающихся патрулей на одной линии
     occupied = {(hero.grid_x, hero.grid_y)}
-    target_count = max(12, (WORLD_W * WORLD_H) // 30)
-    tries = target_count * 8
+    target_count = max(6, (WORLD_W * WORLD_H) // 50)
+    tries = target_count * 12
     while len(enemies) < target_count and tries > 0:
         tries -= 1
         gx = random.randint(0, WORLD_W - 1)
@@ -513,6 +522,9 @@ def start_game():
         if (gx, gy) in occupied:
             continue
         patrol_dx = random.randint(2, 5)
+        # Не спавнить, если патруль будет пересекаться с уже существующими на той же линии
+        if _patrol_overlaps(enemies, gx, gy, patrol_dx):
+            continue
         enemies.append(Enemy(gx, gy, patrol_dx=patrol_dx))
         occupied.add((gx, gy))
     coins = []
