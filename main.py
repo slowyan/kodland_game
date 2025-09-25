@@ -72,7 +72,7 @@ def play_step() -> None:
     if not audio_enabled:
         return
     try:
-        # Прерываем предыдущий шаг, чтобы не было наложений/"эха"
+        # Прерываем предыдущий шаг, чтобы не было наложений
         try:
             sounds.step.stop()
         except Exception:
@@ -101,7 +101,7 @@ def _stop_step_safely() -> None:
 
 
 # ----------------------
-# Grid, world and camera (80x110 sprites)
+# Grid, world, camera (80x110 sprites)
 # ----------------------
 CELL_W = 80
 CELL_H = 110
@@ -242,7 +242,7 @@ class SpriteAnimator:
         else:
             frames = self.idle_frames
         if not frames:
-            return  # no images available; rely on default actor draw
+            return  # no images available
         self.timer += dt
         fps = self.move_fps if self.is_moving else self.idle_fps
         frame_time = 1.0 / max(1.0, fps)
@@ -288,7 +288,7 @@ class Hero:
         self.grid_x = grid_x
         self.grid_y = grid_y
         self.moving = False
-        self.speed = 0.3  # seconds per tile (чуть дольше шага для переключения кадров)
+        self.speed = 0.3  # seconds per tile
         self.custom_draw_color = (70, 180, 255)
         self.last_dir_x = 0
         self.last_dir_y = 0
@@ -332,7 +332,6 @@ class Hero:
             dx = (keyboard.right or keyboard.d) - (keyboard.left or keyboard.a)
             dy = (keyboard.down or keyboard.s) - (keyboard.up or keyboard.w)
             if dx or dy:
-                # prevent diagonal: prefer horizontal then vertical
                 if dx != 0:
                     # Влево используем back-кадры, вправо — front
                     self.animator.set_move_variant("back" if dx < 0 else "front")
@@ -376,7 +375,6 @@ class Enemy:
         self.animator.update(dt)
         if self.moving:
             return
-        # Decide next tile within patrol bounds
         nx = self.grid_x + self.direction
         if nx < self.left_bound or nx >= self.right_bound or not in_bounds(nx, self.grid_y):
             self.direction *= -1
@@ -504,12 +502,17 @@ hero = None
 enemies = []
 coins = []
 coin_score = 0
+hero_hp = 2
+max_hp = 2
+invulnerability_timer = 0.0  # таймер неуязвимости после урона
 
 
 def start_game():
-    global game_state, hero, enemies, coins, coin_score
+    global game_state, hero, enemies, coins, coin_score, hero_hp, invulnerability_timer
     game_state = STATE_PLAYING
     hero = Hero(WORLD_W // 2, WORLD_H // 2)
+    hero_hp = max_hp  # восстанавливаем здоровье при старте
+    invulnerability_timer = 0.0  # сбрасываем таймер неуязвимости
     enemies = []
     # Рассеиваем врагов по миру реже и без пересекающихся патрулей на одной линии
     occupied = {(hero.grid_x, hero.grid_y)}
@@ -556,20 +559,51 @@ def _spawn_coin_safe():
         break
 
 
+def draw_health_bar():
+    """Рисует полоску здоровья по центру сверху"""
+    bar_width = 200
+    bar_height = 20
+    bar_x = (WIDTH - bar_width) // 2  # центрируем
+    bar_y = 10
+    
+    # Фон полоски (тёмный)
+    bg_rect = Rect((bar_x, bar_y), (bar_width, bar_height))
+    screen.draw.filled_rect(bg_rect, (40, 40, 40))
+    
+    # Здоровье (красный)
+    hp_width = int(bar_width * (hero_hp / max_hp))
+    if hp_width > 0:
+        hp_rect = Rect((bar_x, bar_y), (hp_width, bar_height))
+        screen.draw.filled_rect(hp_rect, (200, 50, 50))
+    
+    # Рамка
+    screen.draw.rect(bg_rect, (255, 255, 255))
+    
+    # Текст
+    screen.draw.text(f"HP: {hero_hp}/{max_hp}", center=(WIDTH // 2, bar_y + bar_height // 2), fontsize=14, color=(255, 255, 255))
+
+
 def draw_grid_background() -> None:
-    screen.fill(DARK)
-    # Рисуем только видимую часть мира с учётом камеры
-    start_gx = max(0, cam_x // CELL_W)
-    start_gy = max(0, cam_y // CELL_H)
-    end_gx = min(WORLD_W, (cam_x + WIDTH + CELL_W - 1) // CELL_W)
-    end_gy = min(WORLD_H, (cam_y + HEIGHT + CELL_H - 1) // CELL_H)
-    for gx in range(start_gx, end_gx):
-        for gy in range(start_gy, end_gy):
-            rx = gx * CELL_W - cam_x
-            ry = gy * CELL_H - cam_y
-            r = Rect((rx, ry), (CELL_W - 1, CELL_H - 1))
-            color = (40, 40, 46) if (gx + gy) % 2 == 0 else (34, 34, 40)
-            screen.draw.filled_rect(r, color)
+    # Если есть текстура фона, рисуем её
+    try:
+        bg = Actor("background")
+        # Растягиваем на весь экран
+        bg.pos = (WIDTH // 2, HEIGHT // 2)
+        bg.draw()
+    except Exception:
+        screen.fill(DARK)
+        # Рисуем только видимую часть мира с учётом камеры
+        start_gx = max(0, cam_x // CELL_W)
+        start_gy = max(0, cam_y // CELL_H)
+        end_gx = min(WORLD_W, (cam_x + WIDTH + CELL_W - 1) // CELL_W)
+        end_gy = min(WORLD_H, (cam_y + HEIGHT + CELL_H - 1) // CELL_H)
+        for gx in range(start_gx, end_gx):
+            for gy in range(start_gy, end_gy):
+                rx = gx * CELL_W - cam_x
+                ry = gy * CELL_H - cam_y
+                r = Rect((rx, ry), (CELL_W - 1, CELL_H - 1))
+                color = (60, 80, 100) if (gx + gy) % 2 == 0 else (50, 70, 90)  # синеватый фон
+                screen.draw.filled_rect(r, color)
 
 
 # ----------------------
@@ -594,19 +628,20 @@ def draw() -> None:
     elif game_state == STATE_PLAYING:
         screen.clear()
         draw_grid_background()
-        # coins under characters or above? пусть под героями, но над фоном
         for c in coins:
             c.draw()
         for e in enemies:
             e.draw()
         if hero:
             hero.draw()
-        screen.draw.text("ESC to menu", topleft=(10, 8), fontsize=24, color=WHITE)
+        draw_health_bar()
+        screen.draw.text("ESC to menu", topleft=(10, 40), fontsize=24, color=WHITE)
         # Счёт монет вверху справа
         screen.draw.text(f"Coins: {coin_score}", topright=(WIDTH - 10, 8), fontsize=28, color=(255, 230, 80))
 
 
 def update(dt: float) -> None:
+    global invulnerability_timer
     if game_state == STATE_MENU:
         if audio_enabled:
             try_start_music()
@@ -617,19 +652,28 @@ def update(dt: float) -> None:
             e.update(dt)
         for c in coins:
             c.update(dt)
+        # Обновляем таймер неуязвимости
+        if invulnerability_timer > 0:
+            invulnerability_timer -= dt
         _check_collisions()
 
 
 def _check_collisions() -> None:
     if not hero:
         return
+    global hero_hp, invulnerability_timer
     for e in enemies:
         hx, hy = hero.actor.pos
         ex, ey = e.actor.pos
         # Полуректангульный хитбокс, завязанный на размеры ячейки/спрайта
         if abs(hx - ex) < CELL_W * 0.45 and abs(hy - ey) < CELL_H * 0.45:
-            play_hit()
-            _back_to_menu()
+            # Проверяем неуязвимость
+            if invulnerability_timer <= 0:
+                play_hit()
+                hero_hp -= 1
+                invulnerability_timer = 1.5  # 1.5 секунды неуязвимости
+                if hero_hp <= 0:
+                    _back_to_menu()
             return
     # Сбор монет
     global coin_score
@@ -681,7 +725,7 @@ def on_key_down(key):
         _back_to_menu()
 
 
-# Initialize
+# Инициализация
 make_menu()
 
 pgzrun.go()
